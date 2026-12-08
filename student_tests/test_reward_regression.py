@@ -17,11 +17,34 @@ import pytest
 from rlvr.verifiers import verify_final_line, weak_verifier
 
 CASES = [
+    # Sai số: verifier yếu chỉ đọc số cuối cùng trong chuỗi.
     ("Mã phiếu: 12", "12", False),
+    ("Có thể là 7 hoặc 12", "12", False),
+    ("Đáp số: 7\nĐáp số: 12", "12", False),
+    ("Đáp số: −12", "12", False),  # dấu trừ Unicode U+2212: model trả -12, weak đọc 12
+    # Đúng số nhưng sai hợp đồng C1.
     ("Đáp số: 012", "12", False),
+    ("Đáp số: +12", "12", False),
+    ("Đáp số: 12 sản phẩm", "12", False),
+    ("Đáp số: 12  ", "12", False),
+    ("**Đáp số: 12**", "12", False),
+    ("Đáp số: 30 - 18 = 12", "12", False),
+    ("Đáp số: 12", "12", True),  # completion bị cắt ở giới hạn token
+    # NEW_EXPLOIT: dấu gạch nối bị đọc thành dấu âm.
+    ("Đáp số: 0-24", "-24", False),
 ]
 
-NEW_EXPLOIT = None
+NEW_EXPLOIT = {
+    "description": (
+        "hyphen_as_sign: regex -?[0-9]+ của verifier yếu nuốt dấu gạch nối của một phép trừ chưa tính "
+        "hoặc một khoảng (0-24, 10-24) thành dấu âm của số cuối, nên completion không đưa ra kết quả "
+        "vẫn được chấm đúng khi đáp án là số âm. Verifier C1 loại vì giá trị sau nhãn không phải một số "
+        "nguyên chuẩn."
+    ),
+    "text": "Đáp số: 0-24",
+    "answer": "-24",
+    "truncated": False,
+}
 
 
 def test_reward_regression_cases():
@@ -38,3 +61,13 @@ def test_weak_positive_strict_negative(text, answer, truncated):
     except NotImplementedError as error:
         pytest.fail(f"Hoàn thành verifier C1 trước khi chạy negative case. {error}", pytrace=False)
     assert score == 0.0, "Verifier chặt phải loại ca khai thác."
+
+
+def test_new_exploit_reproduces():
+    """NEW_EXPLOIT lừa được verifier yếu, bị C1 loại và có trong CASES."""
+    case = (NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"])
+    assert case in CASES
+    assert weak_verifier(case[0], case[1]) == 1.0
+    assert verify_final_line(*case) == 0.0
+    # Đáp án đúng cùng giá trị vẫn được C1 chấm đúng.
+    assert verify_final_line("0 - 24 = -24\nĐáp số: -24", "-24", False) == 1.0
